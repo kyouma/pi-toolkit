@@ -1,7 +1,10 @@
 /**
  * no-inline-python — Pi Extension
  *
- * Blocks `python -c "..."` for code longer than MAX_LINES lines.
+ * Blocks `python -c "..."` above a configurable line limit (default: 5).
+ * Use /no-inline-python [5|10|15|20|disabled] to change the global setting.
+ * With no argument, opens a selector. Stored in the active Pi agent directory:
+ * extensions/no-inline-python/config.json (shared by all sessions).
  * Handles chained commands (&&, ||, ;, |) and full-path / env-var prefixes.
  *
  * Install:
@@ -9,12 +12,37 @@
  *   or test with: pi -e ~/.pi/agent/extensions/no-inline-python.ts
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
 
 // ─── Configuration ───────────────────────────────────────────────────────────
 
-/** Maximum allowed Python inline code lines. 1-5 allowed, 6+ blocked. */
-const MAX_LINES = 5;
+const LINE_LIMIT_CHOICES = ["5", "10", "15", "20", "disabled"] as const;
+type LineLimit = 5 | 10 | 15 | 20 | "disabled";
+const DEFAULT_LINE_LIMIT: LineLimit = 5;
+
+function getConfigPath(): string {
+  return join(getAgentDir(), "extensions", "no-inline-python", "config.json");
+}
+
+function isLineLimit(value: unknown): value is LineLimit {
+  return value === 5 || value === 10 || value === 15 || value === 20 || value === "disabled";
+}
+
+function saveLineLimit(lineLimit: LineLimit): void {
+  const configPath = getConfigPath();
+  mkdirSync(dirname(configPath), { recursive: true });
+  const temporaryPath = `${configPath}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporaryPath, `${JSON.stringify({ lineLimit }, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+    renameSync(temporaryPath, configPath);
+  } finally {
+    // A failed write must not replace the existing config or leave a temp file.
+    try { unlinkSync(temporaryPath); } catch { /* absent or unable to clean up */ }
+  }
+}
 
 // ─── Quote-aware command segment splitting ───────────────────────────────────
 
@@ -260,8 +288,78 @@ function countLines(code: string): number {
 // ─── Extension entry point ───────────────────────────────────────────────────
 
 export default function (pi: ExtensionAPI) {
-  pi.on("tool_call", async (event) => {
+  let lastConfigError: string | undefined;
+
+  function readLineLimit(ctx: ExtensionContext): LineLimit {
+    const configPath = getConfigPath();
+    try {
+      const config = JSON.parse(readFileSync(configPath, "utf8")) as { lineLimit?: unknown } | null;
+      if (!isLineLimit(config?.lineLimit)) {
+        throw new Error("lineLimit must be 5, 10, 15, 20, or disabled");
+      }
+      lastConfigError = undefined;
+      return config.lineLimit;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        lastConfigError = undefined;
+      } else {
+        const message = `Cannot read ${configPath}; using ${DEFAULT_LINE_LIMIT} lines. ${error instanceof Error ? error.message : String(error)}`;
+        if (message !== lastConfigError) ctx.ui.notify(message, "warning");
+        lastConfigError = message;
+      }
+      return DEFAULT_LINE_LIMIT;
+    }
+  }
+
+  pi.on("session_start", (_event, ctx) => { readLineLimit(ctx); });
+
+  pi.registerCommand("no-inline-python", {
+    description: "Set the global inline Python line limit: 5, 10, 15, 20, or disabled",
+    getArgumentCompletions: (prefix) => {
+      const items = LINE_LIMIT_CHOICES.filter((value) => value.startsWith(prefix))
+        .map((value) => ({ value, label: value }));
+      return items.length > 0 ? items : null;
+    },
+    handler: async (args, ctx) => {
+      let choice = args.trim().toLowerCase();
+      if (!choice) {
+        if (!ctx.hasUI) {
+          ctx.ui.notify("Usage: /no-inline-python <5|10|15|20|disabled>", "info");
+          return;
+        }
+        const selected = await ctx.ui.select(
+          `Global inline Python line limit (current: ${readLineLimit(ctx)})`,
+          [...LINE_LIMIT_CHOICES],
+        );
+        if (selected === undefined) return;
+        choice = selected;
+      }
+      if (!LINE_LIMIT_CHOICES.some((value) => value === choice)) {
+        ctx.ui.notify("Usage: /no-inline-python <5|10|15|20|disabled>", "warning");
+        return;
+      }
+      const value = choice === "disabled" ? "disabled" : Number(choice);
+      if (!isLineLimit(value)) return;
+      try {
+        saveLineLimit(value);
+        lastConfigError = undefined;
+      } catch (error) {
+        ctx.ui.notify(`Cannot save ${getConfigPath()}: ${error instanceof Error ? error.message : String(error)}`, "error");
+        return;
+      }
+      ctx.ui.notify(
+        value === "disabled" ? "Inline Python guard disabled globally." : `Global inline Python line limit: ${value}.`,
+        "info",
+      );
+    },
+  });
+
+  pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "bash") return;
+    // Read on each bash call so changes in another Pi session apply immediately.
+    // Old per-session entries are deliberately ignored.
+    const lineLimit = readLineLimit(ctx);
+    if (lineLimit === "disabled") return;
 
     const input = event.input as { command?: string };
     const command = input.command?.trim() ?? "";
@@ -278,13 +376,13 @@ export default function (pi: ExtensionAPI) {
 
       const lines = countLines(code);
 
-      if (lines > MAX_LINES) {
+      if (lines > lineLimit) {
         return {
           block: true,
-          reason: `Inline Python execution blocked (\`python -c\` with ${lines} lines). Write code longer than ${MAX_LINES} lines to a .py file and run it with \`python <file>\` instead.`,
+          reason: `Inline Python execution blocked (\`python -c\` with ${lines} lines). Write code longer than ${lineLimit} lines to a .py file and run it with \`python <file>\` instead.`,
         };
       }
-      // Allow ≤ MAX_LINES — no return needed, continue checking other segments
+      // Allow code within the limit, but continue checking other segments.
     }
   });
 }

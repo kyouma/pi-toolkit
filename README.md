@@ -33,7 +33,7 @@ Extensions, skills, and prompts for [pi coding agent](https://github.com/earendi
 | | `academic_search` | Academic search (arXiv + OpenAlex + CrossRef) |
 | | `code_search` | GitHub repository search |
 | | `web_fetch` | Fetch URL content (HTML text or file download) |
-| `no-inline-python` ✓ | — | Blocks inline Python scripts in bash commands |
+| `no-inline-python` ✓ | — | Blocks inline Python above a configurable global line limit (default: 5); `/no-inline-python` selects 5, 10, 15, 20, or disabled |
 | `no-unsolicited-modifications` | — | Prevents unsolicited file modifications |
 | `read-pdf` | `read_pdf` | Extract text & math from PDFs as Markdown+LaTeX |
 | `zhiguai` | — | TUI themes inspired by Chinese 志怪小说 (搜神记 · 稽神录 · 聊斋志异) |
@@ -108,6 +108,21 @@ The other items are plain files and directories — copy them into your Pi
 folders (`~/.pi/agent/extensions/`, `~/.pi/agent/skills/`, `~/.pi/agent/`).
 
 ### Usage
+
+#### no-inline-python
+
+```
+/no-inline-python           — select the global line limit
+/no-inline-python 10        — allow up to 10 inline Python lines
+/no-inline-python disabled  — disable the tool-level guard
+/no-inline-python 5         — restore the default limit
+```
+
+Choices are `5`, `10`, `15`, `20`, and `disabled`. The setting is stored in
+`extensions/no-inline-python/config.json` under the active Pi agent directory
+(normally `~/.pi/agent/`) and applies across sessions immediately. Missing or
+invalid configuration falls back to 5 lines. Disabling the extension guard does
+not remove any inline-Python restrictions in your system prompt.
 
 #### zhiguai
 
