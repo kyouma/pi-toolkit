@@ -24,6 +24,8 @@ Extensions, skills, and prompts for [pi coding agent](https://github.com/earendi
 > # System prompt append → ~/.pi/agent/
 > cp APPEND_SYSTEM.md ~/.pi/agent/
 > ```
+>
+> Also recommended: [`pi-retry`](https://github.com/kyouma/pi-retry) adds `/retry` to repeat a failed or aborted response without a new user message. Install with `pi install git:github.com/kyouma/pi-retry`.
 
 ### Extensions
 
@@ -104,7 +106,7 @@ Or try it without installing:
 pi -e git:github.com/kyouma/pi-internet-search
 ```
 
-The other items are plain files and directories — copy them into your Pi
+For items provided here as plain files and directories, copy them into your Pi
 folders (`~/.pi/agent/extensions/`, `~/.pi/agent/skills/`, `~/.pi/agent/`).
 
 ### Usage
